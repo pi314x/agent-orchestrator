@@ -434,6 +434,7 @@ Runner interface: `run(job, toolkit, signal) → AsyncIterable<RunnerEvent>`. Ev
 | `ORCH_MAX_DEPTH` | `2` | Sub-agent recursion |
 | `ORCH_MAX_CONCURRENCY` | `4` | Global parallel jobs |
 | `ORCH_RETENTION_DAYS` | — | Keep finished history this many days; unset keeps everything (`maintenance_prune`) |
+| `ORCH_TRACE_TOOL_CALLS` | `false` | Record a `job.tool_call` event per tool call of a local agent (name, outcome, duration; never arguments or results). Input to `pnpm skills draft` |
 | `ORCH_SCHEDULE_TICK_SEC` | `30` | How often due cron schedules are checked (minimum 5) |
 | `ORCH_CANCEL_POLL_SEC` | `2` | How often an instance checks for jobs another instance asked to cancel (minimum 1); independent of the slower lease heartbeat |
 | `ORCH_RUNNER_RETRIES` | `2` | Automatic retries per job for transient runner failures only (never logic errors) |

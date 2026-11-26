@@ -27,6 +27,7 @@ import {
   agentUnshareTool,
   agentUpdateTool
 } from './agents.js';
+import { withLedger } from './ledger.js';
 import { grantPresetListTool, grantPresetSaveTool } from './presets.js';
 import { approvalListTool, approvalResolveTool } from './approvals.js';
 import { artifactDeleteTool, artifactGetTool, artifactListTool, artifactPutTool } from './artifacts.js';
@@ -225,6 +226,8 @@ export function toolsForProfile(
 export function registerTools(server: McpServer, deps: ToolDeps): readonly string[] {
   const { config } = deps.services;
   const tools = toolsForProfile(config.toolProfile, { a2aEnabled: config.a2aEnabled });
-  for (const tool of tools) tool.register(server, deps);
+  const recorded = deps.services.ledger === undefined ? server : withLedger(server, deps.services.ledger);
+  // delegate records its own, richer event (job state, completion, sub-agent usage); a second one would double-count it.
+  for (const tool of tools) tool.register(tool.name === 'delegate' ? server : recorded, deps);
   return tools.map(tool => tool.name);
 }

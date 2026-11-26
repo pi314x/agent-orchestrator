@@ -58,6 +58,12 @@ const ConfigSchema = z.object({
   cliArgs: z.array(z.string()).default([]),
   cliWorkspaceDirs: z.array(z.string()),
   cliAllowNetwork: z.boolean(),
+  /**
+   * Record one `job.tool_call` event per tool call a local agent makes (the tool's name, whether it failed and how long
+   * it took; never arguments or results). Off by default: it adds an event row per call. It is the raw material for
+   * `pnpm skills draft`, which turns a successful traced job into a draft skill for a human to review.
+   */
+  traceToolCalls: z.boolean(),
   oauthIssuerUrl: z.string().optional(),
   oauthResourceUrl: z.string().optional(),
   oauthRequiredScopes: z.array(z.string()),
@@ -163,6 +169,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cliArgs: splitList(env.ORCH_CLI_ARGS),
     cliWorkspaceDirs: splitList(env.ORCH_CLI_WORKSPACE_DIRS),
     cliAllowNetwork: boolish(false).parse(env.ORCH_CLI_ALLOW_NETWORK),
+    traceToolCalls: boolish(false).parse(env.ORCH_TRACE_TOOL_CALLS),
     ...(env.ORCH_OAUTH_ISSUER_URL?.trim() && { oauthIssuerUrl: env.ORCH_OAUTH_ISSUER_URL.trim() }),
     ...(env.ORCH_OAUTH_RESOURCE_URL?.trim() && { oauthResourceUrl: env.ORCH_OAUTH_RESOURCE_URL.trim() }),
     oauthRequiredScopes: splitList(env.ORCH_OAUTH_REQUIRED_SCOPES),

@@ -60,6 +60,8 @@ export interface SchedulerDeps {
   a2aGateway?: RemoteExecutor;
   /** Grants downstream MCP tools to local agents only. */
   proxy?: McpProxyPool;
+  /** Record a `job.tool_call` event for each tool call a local agent makes (name, outcome, duration). Off by default. */
+  traceToolCalls?: boolean;
   /**
    * How often this instance renews its lease on the jobs it is running, and
    * how long a lease may go unrenewed before another instance may take the
@@ -901,6 +903,7 @@ export class JobScheduler {
         approvals: this.deps.approvals,
         signal: controller.signal,
         downstream,
+        ...(this.deps.traceToolCalls === true && { traceToolCalls: true }),
                 isAgentVisible: async agentId => {
                   try {
                     await this.deps.agents.getVisible(agentId, { ownerId: job.ownerId, isAdmin: false });

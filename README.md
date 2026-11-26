@@ -19,6 +19,8 @@ requires an external vendor beyond the model you point a runner at.
 - [Storage](#storage) — SQLite or Postgres, shared-database concurrency
 - [Ownership](#ownership) — per-user isolation, admin sharing, peer sharing
 - [Configuration](#configuration) — env vars, hosted clients, Entra ID
+- [Token ledger](#token-ledger-optional) — opt-in accounting shared with the other context-saving layers
+- [Skills from traces](#skills-from-traces-draft-review-serve) — a job that worked becomes a draft skill a person reviews
 - [Dashboard](#dashboard) — read-only live view over HTTP and MCP
 - [Post-quantum crypto](#post-quantum-crypto) — NIST ML-KEM/ML-DSA where it applies
 - [Development](#development) — tests, typecheck, lint, build
@@ -96,10 +98,10 @@ Continue, Roo Code, Cline, openCode and the Pi coding agent live in
 ## Tools
 
 `ORCH_TOOL_PROFILE` controls how many tools are exposed: `core` (11), `standard`
-(37, the default), `full` (71) — with A2A off, which it is by default. Profiles
+(37, the default), `full` (80) — with A2A off, which it is by default. Profiles
 are cumulative, and turning on `A2A_ENABLED=true` adds the interop tools to
 whichever profile is active except `core` (none of its tools require A2A):
-`standard` grows to 41, `full` to 80. A smaller profile means better tool
+`standard` grows to 41, `full` to 89. A smaller profile means better tool
 selection by the model, so raise it only when you need something. Tools marked
 `*` below require `A2A_ENABLED=true` regardless of the profile they're listed at.
 
@@ -873,9 +875,19 @@ value in `ORCH_ADMIN_ROLES` (matched exactly, never lowercased).
 
 ## Token ledger (optional)
 
-Set `CTX_LEDGER_FILE=<path>` in the server's environment (in `.env` for the commands that load it) and every `delegate` call appends one line to a [ctx-ledger](https://github.com/pi314x/ctx-ledger) file: `sent` is the size of the job view the parent model receives, with the job state, whether it completed and the sub-agent's own token usage (`subagent_tokens`) as facts. There is no baseline on purpose: a delegated task has no honest naive twin, so the ledger shows what delegation costs the parent's context and makes no saving claim. The sub-agent's tokens are spent elsewhere and are not added to the parent's cost.
+Set `CTX_LEDGER_FILE=<path>` in the server's environment (in `.env` for the commands that load it) and every tool call appends one line to a [ctx-ledger](https://github.com/pi314x/ctx-ledger) file: the tool's name as the kind, `sent` as the size of the result the parent model receives, and whether it failed. `delegate` writes a richer line: the job state, whether it completed and the sub-agent's own token usage (`subagent_tokens`) as facts. There is no baseline on purpose: a tool of the orchestrator has no honest naive twin, so the ledger shows what the orchestrator costs the parent's context and makes no saving claim. The sub-agent's tokens are spent elsewhere and are not added to the parent's cost.
 
-Only `delegate` is recorded so far; `fan_out`, the job tools and the rest are not. Lines hold counts and ids only (never the instruction or the result), and a ledger that cannot be written never fails a call. `CTX_LEDGER_SESSION` and `CTX_LEDGER_TASK` give several servers one session or task id. It is off unless the file is set. `src/ledger.ts` and `src/ledger-tokens.ts` are byte-identical copies from ctx-ledger's `canonical/`, and its tests fail if they drift.
+Lines hold counts and ids only (never an argument, an instruction or a result), and a ledger that cannot be written never fails a call. `CTX_LEDGER_SESSION` and `CTX_LEDGER_TASK` give several servers one session or task id. It is off unless the file is set. `src/ledger.ts` and `src/ledger-tokens.ts` are byte-identical copies from ctx-ledger's `canonical/`, and its tests fail if they drift.
+
+## Skills from traces (draft, review, serve)
+
+A job that worked can leave a draft skill behind for [skills-router](https://github.com/pi314x/skills-router). There are three steps, and the last one is a person's:
+
+1. **Trace.** Run with `ORCH_TRACE_TOOL_CALLS=true` (off by default: it adds one event row per call). Every tool call a local agent makes then writes a `job.tool_call` event: the tool's name, whether it failed and how long it took. Never arguments, never results, and a name the agent does not have (the model made it up) is written as `unknown`. `events_query` can read them.
+2. **Draft.** `pnpm skills draft <jobId> --dir <catalog>` turns a job that **succeeded** and has traced calls into `<catalog>/.drafts/<name>.md`: frontmatter (name, description, keywords, tools) and the steps in the order the agent took them, with consecutive calls of one tool joined into a step. It refuses a job that did not succeed, one with no trace, one whose trace holds only `finish` and `report_progress`, and one in which every call failed. `--dir` defaults to `$SKILLS_DIR`, the variable skills-router reads.
+3. **Review, then serve.** `pnpm skills list` shows the drafts. Read one, fix the description and add how to read each result, then `pnpm skills approve <name>`: it moves the file into the catalog without the draft-only keys (`status`, `source_job`, `verified`) and never overwrites a skill of that name. `pnpm skills reject <name>` deletes a draft. skills-router never reads `.drafts/`, so nothing is served until you approve it, and there is no MCP tool for this: it needs a person at a terminal.
+
+What a draft is not. It lists steps and says plainly what a trace cannot know. It **copies the task text** into the description and the body, so a draft made from a job with sensitive instructions must be edited before approval. It is **not verified**: `verified: false` stays on the draft and nothing replays it yet, so approval is a judgment about the text, not a test result. `tools:` lists only `server__tool` names that a client must have from other servers; the orchestrator's own agent tools appear in the steps but not there. Both skills-router parsers (Python and TypeScript) load an approved draft and route a paraphrase of its task to it with the same score.
 
 ## Dashboard
 

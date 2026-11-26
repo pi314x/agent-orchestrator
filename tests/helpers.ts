@@ -33,6 +33,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     cliArgs: [],
     cliWorkspaceDirs: [],
     cliAllowNetwork: false,
+    traceToolCalls: false,
     oauthRequiredScopes: [],
     oauthAdminRoles: [],
     samplingAllowedModels: [],

@@ -165,6 +165,8 @@ export interface ToolkitDeps {
   signal?: AbortSignal;
   /** Downstream MCP tools granted to this agent, already allow/deny filtered. */
   downstream?: readonly DownstreamGrant[];
+  /** Record a `job.tool_call` event per call: the tool's name, whether it failed and how long it took. Never arguments or results. */
+  traceToolCalls?: boolean;
   callDownstream?: (
     server: string,
     tool: string,
@@ -559,7 +561,7 @@ export function createAgentToolkit(deps: ToolkitDeps, job: JobRecord): AgentTool
     });
   }
 
-  return {
+  const toolkit: AgentToolkit = {
     tools: () => tools,
     finished: () => finishPayload,
     progress: () => [...progressMessages],
@@ -609,6 +611,30 @@ export function createAgentToolkit(deps: ToolkitDeps, job: JobRecord): AgentTool
         // Tool failures are data the agent can react to, not run-ending errors.
         return { content: error instanceof Error ? error.message : String(error), isError: true };
       }
+    }
+  };
+
+  if (deps.traceToolCalls !== true) return toolkit;
+
+  // The name comes from the model. Only a name this agent really has is written down: a made-up one could carry
+  // anything, and the trace is meant to hold facts about the run, not content.
+  const known = new Set(tools.map(tool => tool.name));
+  return {
+    ...toolkit,
+    invoke: async (name, input) => {
+      const startedAt = Date.now();
+      const result = await toolkit.invoke(name, input);
+      try {
+        await deps.events.append({
+          type: 'job.tool_call',
+          jobId: job.id,
+          agentId: job.agentId,
+          payload: { tool: known.has(name) ? name : 'unknown', ok: result.isError !== true, ms: Date.now() - startedAt }
+        });
+      } catch {
+        // A trace must never fail the run it describes.
+      }
+      return result;
     }
   };
 }

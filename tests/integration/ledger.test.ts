@@ -74,6 +74,30 @@ describe('the ledger', () => {
     expect(readFileSync(file, 'utf8')).not.toContain('summarize the release');
   });
 
+  it('records every other tool by name with the size of its result and whether it failed, and nothing else', async () => {
+    const { file, ledger, lines } = ledgerFile();
+    const client = await start(ledger);
+    await client.callTool({ name: 'job_list', arguments: {} });
+    const missing = await client.callTool({ name: 'job_get', arguments: { jobId: 'secret-job-id-123' } });
+    expect(missing.isError).toBe(true);
+
+    const [list, get] = lines();
+    expect(lines()).toHaveLength(2);
+    expect(list).toMatchObject({ layer: 'orchestrator', kind: 'job_list', meta: { error: false } });
+    expect(get).toMatchObject({ kind: 'job_get', meta: { error: true } });
+    expect(list!.sent).toBeGreaterThan(0);
+    // No baseline: a tool of the orchestrator has no honest naive twin, so this is a cost and no saving claim.
+    expect(list).not.toHaveProperty('baseline');
+    expect(readFileSync(file, 'utf8')).not.toContain('secret-job-id-123');
+  });
+
+  it('does not count delegate twice: it records its own event and is left out of the generic one', async () => {
+    const { ledger, lines } = ledgerFile();
+    const client = await start(ledger);
+    await client.callTool({ name: 'delegate', arguments: { instruction: 'once only', template: 'summarizer' } });
+    expect(lines().map((line) => line.kind)).toEqual(['delegate']);
+  });
+
   it('records a call that returns before the job finishes, as not completed', async () => {
     const { ledger, lines } = ledgerFile();
     const client = await start(ledger);

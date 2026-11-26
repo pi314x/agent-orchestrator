@@ -6,6 +6,7 @@ export const EVENT_TYPES = [
   'job.submitted',
   'job.started',
   'job.progress',
+  'job.tool_call',
   'job.succeeded',
   'job.failed',
   'job.cancelled',

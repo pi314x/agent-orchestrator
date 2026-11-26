@@ -29,6 +29,7 @@ Create these scripts in `package.json` during M0 and keep them working:
 | `pnpm test` | Unit + integration (mock runner, fixture A2A agent only) |
 | `pnpm test:live` | Opt-in live tests against real runners/agents (`RUN_LIVE_TESTS=1`) |
 | `pnpm db:migrate` | Apply migrations |
+| `pnpm skills <draft\|list\|approve\|reject>` | Turn a traced, succeeded job into a draft skill and review it (see Layout: `skills-cli.ts`) |
 | Profile sizes | core 11 · standard 41 · full 89 (A2A on); 11 / 37 / 80 with `A2A_ENABLED=false` |
 | `pnpm inspect` | Launch MCP Inspector against the dev server |
 
@@ -40,7 +41,8 @@ Before finishing any task run: `pnpm typecheck && pnpm lint && pnpm test`.
 - `src/services.ts` — builds the long-lived handles (DB, registry, job store, runners, scheduler) once per process. The MCP server factory closes over this; nothing per-request goes in it.
 - `src/tools/` — thin MCP adapters, one file per tool group. Validate → call core → shape output. No business logic here.
 - `src/a2a/` — the A2A gateway. **Must not import the MCP SDK.** `client.ts` calls remote agents; `server.ts` publishes our Agent Card and serves tasks; `card.ts` and `trust.ts` handle fetch/verify/cache.
-- `src/ledger.ts`, `src/ledger-tokens.ts` — **byte-identical copies** of `ctx-ledger/canonical/` (opt-in accounting via `CTX_LEDGER_FILE`, held on `services.ledger`). Never edit them here: change the canonical file, copy it out, and run ctx-ledger's tests, which fail on drift. Only `delegate` records, and it records no baseline: a delegated task has no honest naive twin.
+- `src/ledger.ts`, `src/ledger-tokens.ts` — **byte-identical copies** of `ctx-ledger/canonical/` (opt-in accounting via `CTX_LEDGER_FILE`, held on `services.ledger`). Never edit them here: change the canonical file, copy it out, and run ctx-ledger's tests, which fail on drift. Every tool records through `withLedger` in `src/tools/ledger.ts` (applied in `registerTools`; name, result size and an error flag only, never arguments or results), except `delegate`, which records its own richer event and is left out of the wrapper so it is not counted twice. No tool records a baseline: none has an honest naive twin.
+- `src/core/skill-draft.ts`, `src/skills-drafts.ts`, `src/skills-cli.ts` — skills from traces. `skill-draft.ts` is pure (distil a succeeded job's traced calls into a draft; render and parse the skills-router frontmatter); `skills-drafts.ts` does the file work (`draftFromJob`, `listDrafts`, `approveDraft`, `rejectDraft`); `skills-cli.ts` is the `pnpm skills` entry point. **Rules that protect this:** the `job.tool_call` trace holds a tool name that the agent really has (anything else is `unknown`), an outcome and a duration, never arguments or results (`runners/toolkit.ts`, off unless `ORCH_TRACE_TOOL_CALLS`); a draft is written only under `<catalog>/.drafts/`, which skills-router never reads; `approveDraft` is the only way a draft is served, it never overwrites a served skill, and there is deliberately **no MCP tool** for it (it must need a person at a terminal, and it would change the profile counts). Every name from the command line goes through `SKILL_NAME` before it touches a path.
 - `src/schemas/` — Zod schemas shared by tools and core.
 - `src/runners/` — local execution backends implementing `Runner` from `runners/types.ts`. The A2A gateway is *not* a runner — it lives in `src/a2a/`, not `src/runners/`.
 - `src/proxy/` — downstream MCP client pool, used only to grant tools to **local** agents.

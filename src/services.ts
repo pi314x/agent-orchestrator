@@ -204,6 +204,7 @@ export function createServices({
     maxConcurrency: config.maxConcurrency,
     maxDepth: config.maxDepth,
     defaultRunner: config.defaultRunner,
+    traceToolCalls: config.traceToolCalls,
     retry: { maxRetries: config.runnerRetries, ...(retry ?? {}) },
     // The cancel poll rides the same override shape as the lease clock: the
     // config sets the production cadence, tests compress it.
