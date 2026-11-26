@@ -12,6 +12,7 @@ import { assertSearchSupport, openDatabase } from './db/open.js';
 import { createLogger } from './logger.js';
 import { createServices } from './services.js';
 import { approveDraft, draftFromJob, draftsDir, listDrafts, rejectDraft, verifyDraft } from './skills-drafts.js';
+import { makeJobJudge } from './skills-judge.js';
 
 const USAGE = `pnpm skills draft <jobId>     turn a succeeded, traced job into a draft skill
 pnpm skills list              list the drafts waiting for review, with their replay verdict
@@ -25,6 +26,9 @@ pnpm skills reject <name>     delete a draft
 --timeout <sec>     verify: how long to wait for the jobs (default 300)
 --yes               verify: go ahead. A replay runs real jobs: it spends the runner's tokens and repeats whatever the
                     task's tools do, writes included.
+--judge             verify: when the checks pass, have a model read each pair of answers (twice, order swapped) and downgrade the
+                    pass to a fail if it prefers the answers without the draft. It adds up to 2 judge jobs per pair, only
+                    when the checks pass, and can never turn a fail into a pass.
 --force             approve: serve a draft whose replay failed
 
 A job is only traceable if the orchestrator ran with ORCH_TRACE_TOOL_CALLS=true.
@@ -39,7 +43,7 @@ function integer(raw: string | undefined, fallback: number, min: number, max: nu
   return value;
 }
 
-async function verifyCommand(skillsDir: string, name: string, options: { runs: number; timeoutSec: number; yes: boolean }): Promise<number> {
+async function verifyCommand(skillsDir: string, name: string, options: { runs: number; timeoutSec: number; yes: boolean; judge: boolean }): Promise<number> {
   if (!options.yes) {
     let tools = '(none recorded)';
     try {
@@ -50,6 +54,7 @@ async function verifyCommand(skillsDir: string, name: string, options: { runs: n
     console.error(
       `verify replays the task ${name} came from ${options.runs * 2} times (${options.runs} without the draft, ${options.runs} with it), as the same agent with the same tool grants.\n` +
         `It spends the runner's tokens and repeats whatever the task's tools do, writes included. Tools in this draft: ${tools}.\n` +
+        `${options.judge ? `With --judge, a pass is followed by up to ${options.runs * 2} judge jobs (each pair read twice, order swapped) on the same runner.\n` : ''}` +
         'Run it again with --yes to go ahead.'
     );
     return 2;
@@ -71,7 +76,11 @@ async function verifyCommand(skillsDir: string, name: string, options: { runs: n
         { jobs: services.jobs, events: services.events, scheduler: services.scheduler },
         skillsDir,
         name,
-        { runs: options.runs, timeoutMs: options.timeoutSec * 1000 }
+        {
+          runs: options.runs,
+          timeoutMs: options.timeoutSec * 1000,
+          ...(options.judge && { judge: makeJobJudge({ agents: services.agents, scheduler: services.scheduler, jobs: services.jobs }, { timeoutMs: options.timeoutSec * 1000 }) })
+        }
       );
       if (!result.ok) {
         console.error(result.reason);
@@ -98,6 +107,7 @@ async function main(argv: string[]): Promise<number> {
       runs: { type: 'string' },
       timeout: { type: 'string' },
       yes: { type: 'boolean' },
+      judge: { type: 'boolean' },
       force: { type: 'boolean' },
       help: { type: 'boolean' }
     },
@@ -135,7 +145,8 @@ async function main(argv: string[]): Promise<number> {
     return verifyCommand(skillsDir, target as string, {
       runs: integer(values.runs, 1, 1, 5, '--runs'),
       timeoutSec: integer(values.timeout, 300, 10, 3600, '--timeout'),
-      yes: values.yes === true
+      yes: values.yes === true,
+      judge: values.judge === true
     });
   }
 

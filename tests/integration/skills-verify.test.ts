@@ -44,8 +44,10 @@ async function world(): Promise<World> {
     mockScript: job => {
       const withDraft = job.instruction.includes(WITH_DRAFT);
       if (mode !== 'source') seen.push({ instruction: job.instruction, agentId: job.agentId });
-      const fullRun = { toolCalls: [{ name: 'echo__echo', input: { text: 'hi' } }, { name: 'echo__add', input: { a: 1, b: 2 } }, { name: 'finish', input: { text: 'done' } }] };
-      const shortRun = { toolCalls: [{ name: 'echo__echo', input: { text: 'hi' } }, { name: 'finish', input: { text: 'done' } }] };
+      // The answer differs by arm, so a judge has something to tell apart.
+      const answer = withDraft ? 'skilled answer' : 'baseline answer';
+      const fullRun = { toolCalls: [{ name: 'echo__echo', input: { text: 'hi' } }, { name: 'echo__add', input: { a: 1, b: 2 } }, { name: 'finish', input: { text: answer } }] };
+      const shortRun = { toolCalls: [{ name: 'echo__echo', input: { text: 'hi' } }, { name: 'finish', input: { text: answer } }] };
       const failure = { fail: { code: 'RUNNER_FAILED' as const, message: 'the model gave up' } };
       if (mode === 'source') return fullRun;
       if (mode === 'all-fail') return failure;
@@ -146,6 +148,92 @@ describe('replaying a draft', () => {
   it('lets an unverified or inconclusive draft through approval and says which it was', async () => {
     const w = await world();
     expect(await approveDraft(w.skills, w.name)).toMatchObject({ ok: true, verified: 'false' });
+  }, 40_000);
+});
+
+type Ask = { task: string; first: string; second: string };
+/** A judge that prefers the answer containing `winner`, wherever it is shown, and counts how often it was asked. */
+const prefers = (winner: 'skilled' | 'baseline') => {
+  const asked: Ask[] = [];
+  const judge = async (input: Ask): Promise<'first' | 'second'> => {
+    asked.push(input);
+    return input.first.includes(winner) ? 'first' : 'second';
+  };
+  return { judge, asked };
+};
+
+describe('replaying with a judge', () => {
+  it('keeps a pass when the judge prefers the answers with the draft, and records what it saw', async () => {
+    const w = await world();
+    w.setMode('follow');
+    const { judge, asked } = prefers('skilled');
+    const result = await verifyDraft(deps(), w.skills, w.name, { ...options, judge });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.verification.verdict).toBe('pass');
+    expect(result.verification.judged).toEqual({ pairs: 1, skilled: 1, baseline: 0, tie: 0, skipped: 0 });
+    // One pair, read twice with the order swapped, as the task it was given and with nothing else added.
+    expect(asked).toHaveLength(2);
+    expect(asked.every((entry) => entry.task === TASK)).toBe(true);
+    expect(new Set(asked.map((entry) => entry.first))).toEqual(new Set(['skilled answer', 'baseline answer']));
+    const text = readFileSync(join(draftsDir(w.skills), `${w.name}.md`), 'utf8');
+    expect(text).toMatch(/^verified: pass$/m);
+    expect(text).toMatch(/^replay: .*; judge: draft preferred 1, without 0, equal 0 of 1 pair\(s\)$/m);
+  }, 40_000);
+
+  it('turns a pass into a fail when the judge prefers the answers without the draft, and the gate then refuses it', async () => {
+    const w = await world();
+    w.setMode('follow');
+    const result = await verifyDraft(deps(), w.skills, w.name, { ...options, judge: prefers('baseline').judge });
+    expect(result.ok && result.verification.verdict).toBe('fail');
+    expect(result.ok && result.verification.reasons.join(' ')).toMatch(/still made the result worse/);
+    expect(readFileSync(join(draftsDir(w.skills), `${w.name}.md`), 'utf8')).toMatch(/^verified: fail$/m);
+    expect(await approveDraft(w.skills, w.name)).toEqual({ ok: false, reason: expect.stringMatching(/replay of .* failed/) });
+  }, 40_000);
+
+  it('reads every pair, in both orders: two runs per arm are four judge calls', async () => {
+    const w = await world();
+    w.setMode('follow');
+    const { judge, asked } = prefers('skilled');
+    const result = await verifyDraft(deps(), w.skills, w.name, { ...options, runs: 2, judge });
+    expect(result.ok && result.verification.judged?.pairs).toBe(2);
+    expect(asked).toHaveLength(4);
+  }, 40_000);
+
+  it('does not ask the judge when the checks already fail: a judge can only downgrade a pass', async () => {
+    const w = await world();
+    w.setMode('ignore');
+    const { judge, asked } = prefers('skilled');
+    const result = await verifyDraft(deps(), w.skills, w.name, { ...options, judge });
+    expect(result.ok && result.verification.verdict).toBe('fail');
+    expect(result.ok && result.verification.judged).toBeUndefined();
+    expect(result.ok && result.verification.reasons.join(' ')).toMatch(/The judge was not asked/);
+    expect(asked).toEqual([]);
+  }, 40_000);
+
+  it('keeps the checks verdict and says so when the judge fails', async () => {
+    const w = await world();
+    w.setMode('follow');
+    const result = await verifyDraft(deps(), w.skills, w.name, {
+      ...options,
+      judge: async () => {
+        throw new Error('the judge job failed.');
+      }
+    });
+    expect(result.ok && result.verification.verdict).toBe('pass');
+    expect(result.ok && result.verification.judged).toBeUndefined();
+    expect(result.ok && result.verification.reasons.join(' ')).toMatch(/The judge failed \(the judge job failed\.\), so the verdict comes from the checks alone/);
+    expect(readFileSync(join(draftsDir(w.skills), `${w.name}.md`), 'utf8')).toMatch(/^verified: pass$/m);
+  }, 40_000);
+
+  it('never gives the judge a draft or the source job to read, only the task and the two answers', async () => {
+    const w = await world();
+    w.setMode('follow');
+    const { judge, asked } = prefers('skilled');
+    await verifyDraft(deps(), w.skills, w.name, { ...options, judge });
+    for (const entry of asked) {
+      expect(JSON.stringify(entry)).not.toContain('Steps, in the order the agent took them');
+      expect(Object.keys(entry).sort()).toEqual(['first', 'second', 'task']);
+    }
   }, 40_000);
 });
 

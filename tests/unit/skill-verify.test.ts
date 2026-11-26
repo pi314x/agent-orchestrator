@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { approvedText, parseSkillFile, withVerification, type TracedCall } from '../../src/core/skill-draft.js';
-import { ADHERENCE_PASS, adherenceOf, lcsLength, replayLine, summarizeArm, verify, type ReplayRun } from '../../src/core/skill-verify.js';
+import {
+  ADHERENCE_PASS,
+  adherenceOf,
+  applyJudge,
+  judgePair,
+  lcsLength,
+  replayLine,
+  summarizeArm,
+  verify,
+  type Judge,
+  type JudgeSummary,
+  type ReplayRun
+} from '../../src/core/skill-verify.js';
 
 const calls = (...tools: string[]): TracedCall[] => tools.map(tool => ({ tool, ok: true }));
 const run = (state: string, tools: string[], tokens?: number): ReplayRun => ({ state, calls: calls(...tools), ...(tokens !== undefined && { tokens }) });
@@ -137,5 +149,75 @@ describe('a verdict in the draft file', () => {
     expect(twice.match(/^verified:/gm)).toHaveLength(1);
     expect(twice.match(/^replay:/gm)).toHaveLength(1);
     expect(parseSkillFile(twice).meta.get('verified')).toBe('pass');
+  });
+});
+
+describe('judgePair: the order is swapped, so a preference for position is a tie', () => {
+  // A judge that prefers whichever answer contains GOOD, wherever it is shown.
+  const byContent: Judge = async ({ first, second }) => (first.includes('GOOD') && !second.includes('GOOD') ? 'first' : second.includes('GOOD') && !first.includes('GOOD') ? 'second' : 'tie');
+
+  it('reads the pair in both orders and maps each answer back to its arm', async () => {
+    expect(await judgePair(byContent, 'task', 'plain', 'GOOD answer')).toBe('skilled');
+    expect(await judgePair(byContent, 'task', 'GOOD answer', 'plain')).toBe('baseline');
+    expect(await judgePair(byContent, 'task', 'same', 'same')).toBe('tie');
+  });
+
+  it('calls the judge twice, once with each answer first', async () => {
+    const seen: string[][] = [];
+    await judgePair(async ({ first, second }) => (seen.push([first, second]), 'tie'), 'task', 'B', 'S');
+    expect(seen).toEqual([['S', 'B'], ['B', 'S']]);
+  });
+
+  it.each<['first' | 'second']>([['first'], ['second']])('calls a judge that always says %s a tie: that is position bias, not a view', async always => {
+    expect(await judgePair(async () => always, 'task', 'B', 'S')).toBe('tie');
+  });
+
+  it('calls a verdict that holds in one order and is a tie in the other a tie', async () => {
+    let call = 0;
+    expect(await judgePair(async () => (call++ === 0 ? 'first' : 'tie'), 'task', 'B', 'S')).toBe('tie');
+  });
+});
+
+describe('applyJudge: a judge can flag a pass, never certify anything', () => {
+  const steps = ['a__x'];
+  const run = (state: string): ReplayRun => ({ state, calls: [{ tool: 'a__x', ok: true }] });
+  const summary = (skilled: number, baseline: number, tie = 0, skipped = 0): JudgeSummary => ({ pairs: skilled + baseline + tie, skilled, baseline, tie, skipped });
+  const passing = () => verify(steps, [run('succeeded')], [run('succeeded')]);
+  const failing = () => verify(steps, [run('succeeded')], [run('failed')]);
+  const inconclusive = () => verify(steps, [run('failed')], [run('failed')]);
+
+  it('downgrades a pass to a fail when the answers without the draft won more pairs', () => {
+    const result = applyJudge(passing(), summary(1, 2));
+    expect(result.verdict).toBe('fail');
+    expect(result.reasons.join(' ')).toMatch(/the draft is a fail: a model can follow it, and it still made the result worse/);
+  });
+
+  it.each([
+    [2, 1, 0],
+    [1, 1, 0],
+    [0, 0, 3]
+  ])('leaves a pass alone when the draft won or tied (%i for it, %i against, %i equal)', (skilled, baseline, tie) => {
+    expect(applyJudge(passing(), summary(skilled, baseline, tie)).verdict).toBe('pass');
+  });
+
+  it('never turns a fail or an inconclusive into a pass, however the judge voted', () => {
+    expect(applyJudge(failing(), summary(5, 0)).verdict).toBe('fail');
+    expect(applyJudge(inconclusive(), summary(5, 0)).verdict).toBe('inconclusive');
+  });
+
+  it('reports the counts, and the pairs it could not judge', () => {
+    const reasons = applyJudge(passing(), summary(2, 1, 1, 2)).reasons.join(' ');
+    expect(reasons).toMatch(/preferred the answer with the draft in 2 of 4 pair\(s\), the answer without it in 1, and found 1 equal; 2 more had a run that failed/);
+  });
+
+  it('says so when it read nothing, and changes nothing', () => {
+    const result = applyJudge(passing(), summary(0, 0, 0, 3));
+    expect(result.verdict).toBe('pass');
+    expect(result.reasons.join(' ')).toMatch(/read no answers: 3 pair\(s\) had a run that failed/);
+  });
+
+  it('puts the judge counts on the replay line', () => {
+    expect(replayLine(applyJudge(passing(), summary(2, 1, 1)))).toMatch(/; judge: draft preferred 2, without 1, equal 1 of 4 pair\(s\)$/);
+    expect(replayLine(passing())).not.toMatch(/judge/);
   });
 });

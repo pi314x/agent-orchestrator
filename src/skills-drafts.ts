@@ -13,7 +13,7 @@ import {
   withVerification,
   type TracedCall
 } from './core/skill-draft.js';
-import { replayLine, verify, type ReplayRun, type Verification } from './core/skill-verify.js';
+import { applyJudge, judgePair, replayLine, verify, type JudgeInput, type JudgeSummary, type Preference, type ReplayRun, type Verification } from './core/skill-verify.js';
 
 /** The most trace events one query returns; a job with more calls than this is cut off, and the caller is told. */
 export const TRACE_LIMIT = 1000;
@@ -128,6 +128,11 @@ export interface VerifyOptions {
   /** Jobs per arm: with the draft and without it. */
   runs: number;
   timeoutMs: number;
+  /**
+   * Reads each pair of answers (a run without the draft, the run with it) and says which is better. Asked only when the
+   * checks already pass, because a pass is the only verdict a judge can change, and it can only make it a fail.
+   */
+  judge?: (input: JudgeInput, source: JobRecord) => Promise<Preference>;
 }
 
 export type VerifyResult = { ok: true; verification: Verification; replay: string } | { ok: false; reason: string };
@@ -193,7 +198,12 @@ export async function verifyDraft(deps: ReplayDeps, skillsDir: string, name: str
     for (const submitted of jobs) {
       const job = (await deps.jobs.get(submitted.id)) ?? submitted;
       const tokens = tokensOf(job);
-      runs.push({ state: job.state, calls: await traceOf(deps, job.id), ...(tokens !== undefined && { tokens }) });
+      runs.push({
+        state: job.state,
+        calls: await traceOf(deps, job.id),
+        ...(tokens !== undefined && { tokens }),
+        ...(job.resultText !== undefined && job.resultText !== '' && { output: job.resultText })
+      });
     }
     return runs;
   };
@@ -206,7 +216,32 @@ export async function verifyDraft(deps: ReplayDeps, skillsDir: string, name: str
     };
   }
 
-  const verification = verify(steps, baseline, skilled);
+  let verification = verify(steps, baseline, skilled);
+  if (options.judge !== undefined) {
+    const judge = options.judge;
+    if (verification.verdict !== 'pass') {
+      verification = { ...verification, reasons: [...verification.reasons, 'The judge was not asked: it can only downgrade a pass, and this is not one.'] };
+    } else {
+      const summary: JudgeSummary = { pairs: 0, skilled: 0, baseline: 0, tie: 0, skipped: 0 };
+      try {
+        for (let run = 0; run < baseline.length; run += 1) {
+          const without = baseline[run];
+          const with_ = skilled[run];
+          if (without?.state !== 'succeeded' || with_?.state !== 'succeeded' || without.output === undefined || with_.output === undefined) {
+            summary.skipped += 1;
+            continue;
+          }
+          const winner = await judgePair((input) => judge(input, source), source.instruction, without.output, with_.output);
+          summary.pairs += 1;
+          summary[winner] += 1;
+        }
+        verification = applyJudge(verification, summary);
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        verification = { ...verification, reasons: [...verification.reasons, `The judge failed (${why}), so the verdict comes from the checks alone.`] };
+      }
+    }
+  }
   const replay = replayLine(verification);
   await writeFile(path, withVerification(text, verification.verdict, replay), 'utf8');
   return { ok: true, verification, replay };
