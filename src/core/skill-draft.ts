@@ -92,6 +92,16 @@ function stepsOf(calls: readonly TracedCall[]): Step[] {
 
 const isClientTool = (tool: string): boolean => tool.includes('__');
 
+const isMeaningful = (call: TracedCall): boolean => !BOOKKEEPING.has(call.tool) && call.tool !== 'unknown';
+
+/**
+ * The tools of a trace in the order they were used, bookkeeping and made-up names left out and consecutive calls of
+ * one tool joined. It is what a draft's steps list, and what a replay is scored against.
+ */
+export function meaningfulSteps(calls: readonly TracedCall[]): string[] {
+  return stepsOf(calls.filter(isMeaningful)).map(step => step.tool);
+}
+
 export function distillSkill(input: DistillInput): Distilled {
   if (input.state !== 'succeeded') {
     return { ok: false, reason: `only a job that succeeded can become a skill; this one is ${input.state}.` };
@@ -99,7 +109,7 @@ export function distillSkill(input: DistillInput): Distilled {
   if (input.calls.length === 0) {
     return { ok: false, reason: 'no tool calls were traced for this job. Run the orchestrator with ORCH_TRACE_TOOL_CALLS=true and run the task again.' };
   }
-  const meaningful = input.calls.filter(call => !BOOKKEEPING.has(call.tool) && call.tool !== 'unknown');
+  const meaningful = input.calls.filter(isMeaningful);
   if (meaningful.length === 0) {
     return { ok: false, reason: 'the trace holds only bookkeeping calls (finish, report_progress), so there is no procedure to keep.' };
   }
@@ -144,7 +154,7 @@ export function distillSkill(input: DistillInput): Distilled {
 }
 
 /** Keys that only a draft carries. Approval removes them: the served file is a plain skill. */
-export const DRAFT_ONLY_KEYS = ['status', 'source_job', 'verified'] as const;
+export const DRAFT_ONLY_KEYS = ['status', 'source_job', 'verified', 'replay'] as const;
 
 export function renderSkill(draft: SkillDraft, options: { asDraft: boolean }): string {
   const head = [
@@ -181,6 +191,15 @@ export function parseSkillFile(text: string): ParsedSkill {
     meta.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
   }
   return { meta, body: rest.slice(end + 4).replace(/^\n+/, '') };
+}
+
+/** A draft with the result of a replay written into its frontmatter; the rest of the file is untouched. */
+export function withVerification(text: string, verdict: string, replay: string): string {
+  const { meta, body } = parseSkillFile(text);
+  meta.set('verified', verdict);
+  meta.set('replay', replay.replace(/\s+/g, ' '));
+  const head = ['---', ...[...meta].map(([key, value]) => `${key}: ${value}`), '---', ''];
+  return `${head.join('\n')}\n${body.trimEnd()}\n`;
 }
 
 /** A draft as a served skill: the same file without the draft-only keys. */

@@ -71,10 +71,13 @@ describe('from a traced job to a served skill', () => {
     expect(draftText).toContain(`source_job: ${jobId}`);
     expect(draftText).toMatch(/^tools: echo__echo$/m);
     expect(draftText).toContain('2 times');
-    expect(await listDrafts(skills)).toEqual([{ name: drafted.name, description: expect.stringContaining('Echo the greeting back twice'), sourceJob: jobId }]);
+    expect(await listDrafts(skills)).toEqual([
+      { name: drafted.name, description: expect.stringContaining('Echo the greeting back twice'), sourceJob: jobId, verified: 'false', replay: '' }
+    ]);
 
     const approved = await approveDraft(skills, drafted.name);
-    expect(approved).toEqual({ ok: true, path: join(skills, `${drafted.name}.md`) });
+    // Never replayed, so it is served as unverified and says so.
+    expect(approved).toEqual({ ok: true, path: join(skills, `${drafted.name}.md`), verified: 'false' });
     const served = readFileSync(join(skills, `${drafted.name}.md`), 'utf8');
     expect(served).not.toMatch(/status:|source_job:|verified:/);
     expect(served).toMatch(/^tools: echo__echo$/m);
