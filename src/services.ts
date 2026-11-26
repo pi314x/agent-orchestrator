@@ -23,6 +23,8 @@ import { AnthropicRunner } from './runners/anthropic.js';
 import { MockRunner } from './runners/mock.js';
 import { SamplingRunner } from './runners/sampling.js';
 import { OrchestratorError } from './errors.js';
+import { ledgerFromEnv, type LedgerRecorder } from './ledger.js';
+import { LEDGER_COUNTER } from './ledger-tokens.js';
 import { CliRunner } from './runners/cli.js';
 import { OpenAiCompatibleRunner } from './runners/openai.js';
 import { McpProxyPool } from './proxy/pool.js';
@@ -52,6 +54,8 @@ export interface Services {
   workflows: WorkflowEngine;
   schedules: ScheduleStore;
   scheduleRunner: ScheduleRunner;
+  /** Opt-in accounting (CTX_LEDGER_FILE): what the tools sent the parent model. Absent when the ledger is off. */
+  ledger?: LedgerRecorder;
   /** Set once the inbound A2A listener is actually up, so tools can say so. */
   a2aServing?: boolean;
   /**
@@ -81,6 +85,8 @@ export interface CreateServicesInput {
    * test can compress minutes into milliseconds.
    */
   lease?: { heartbeatMs?: number; expiresAfterMs?: number; cancelPollMs?: number };
+  /** Lets tests record into a file of their own, or pass false to ignore CTX_LEDGER_FILE. Default: read it. */
+  ledger?: LedgerRecorder | false;
 }
 
 /**
@@ -95,8 +101,10 @@ export function createServices({
   lease,
   retry,
   notifyFetch,
-  webhookAllowedHosts
+  webhookAllowedHosts,
+  ledger: ledgerInput
 }: CreateServicesInput): Services {
+  const ledger = ledgerInput === false ? undefined : (ledgerInput ?? ledgerFromEnv('orchestrator', LEDGER_COUNTER));
   const events = new EventLog(db);
   const grants = new GrantStore(db);
   const agents = new AgentRegistry(db, grants, config.disabledTemplates);
@@ -257,6 +265,7 @@ export function createServices({
     workflows,
     schedules,
     scheduleRunner,
+    ...(ledger !== undefined && { ledger }),
     pqc: {
       ...(dataKey !== undefined && { dataKey }),
       ...(cardSigner !== undefined && { cardSigner })

@@ -40,6 +40,7 @@ Before finishing any task run: `pnpm typecheck && pnpm lint && pnpm test`.
 - `src/services.ts` — builds the long-lived handles (DB, registry, job store, runners, scheduler) once per process. The MCP server factory closes over this; nothing per-request goes in it.
 - `src/tools/` — thin MCP adapters, one file per tool group. Validate → call core → shape output. No business logic here.
 - `src/a2a/` — the A2A gateway. **Must not import the MCP SDK.** `client.ts` calls remote agents; `server.ts` publishes our Agent Card and serves tasks; `card.ts` and `trust.ts` handle fetch/verify/cache.
+- `src/ledger.ts`, `src/ledger-tokens.ts` — **byte-identical copies** of `ctx-ledger/canonical/` (opt-in accounting via `CTX_LEDGER_FILE`, held on `services.ledger`). Never edit them here: change the canonical file, copy it out, and run ctx-ledger's tests, which fail on drift. Only `delegate` records, and it records no baseline: a delegated task has no honest naive twin.
 - `src/schemas/` — Zod schemas shared by tools and core.
 - `src/runners/` — local execution backends implementing `Runner` from `runners/types.ts`. The A2A gateway is *not* a runner — it lives in `src/a2a/`, not `src/runners/`.
 - `src/proxy/` — downstream MCP client pool, used only to grant tools to **local** agents.

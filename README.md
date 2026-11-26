@@ -871,6 +871,12 @@ with `scope`. Entra never mints `orch:admin` itself, so create an app role
 (e.g. `Orchestrator.Admin`), assign the operators who need it, and name the
 value in `ORCH_ADMIN_ROLES` (matched exactly, never lowercased).
 
+## Token ledger (optional)
+
+Set `CTX_LEDGER_FILE=<path>` in the server's environment (in `.env` for the commands that load it) and every `delegate` call appends one line to a [ctx-ledger](https://github.com/pi314x/ctx-ledger) file: `sent` is the size of the job view the parent model receives, with the job state, whether it completed and the sub-agent's own token usage (`subagent_tokens`) as facts. There is no baseline on purpose: a delegated task has no honest naive twin, so the ledger shows what delegation costs the parent's context and makes no saving claim. The sub-agent's tokens are spent elsewhere and are not added to the parent's cost.
+
+Only `delegate` is recorded so far; `fan_out`, the job tools and the rest are not. Lines hold counts and ids only (never the instruction or the result), and a ledger that cannot be written never fails a call. `CTX_LEDGER_SESSION` and `CTX_LEDGER_TASK` give several servers one session or task id. It is off unless the file is set. `src/ledger.ts` and `src/ledger-tokens.ts` are byte-identical copies from ctx-ledger's `canonical/`, and its tests fail if they drift.
+
 ## Dashboard
 
 With `ORCH_TRANSPORT=http`, the server also serves a dashboard that acts on

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { JOB_STATES } from '../core/jobs.js';
 import { assertTemplateUsable, resolveAgentTarget, toSnapshot } from '../core/registry.js';
 import { OrchestratorError } from '../errors.js';
+import { countTokens } from '../ledger-tokens.js';
 import { SamplingRunner } from '../runners/sampling.js';
 import { createRequestSampler } from './sampling.js';
 import { RUNNER_NAMES } from '../core/templates.js';
@@ -56,6 +57,22 @@ export const delegateTool: ToolRegistration = {
         }
       },
       async (args, ctx) => {
+        // What the parent model is sent is the job view, not the sub-agent's own work: its tokens are spent
+        // elsewhere, so they ride along as a fact (meta) and never as the parent's cost. No baseline: a
+        // delegated task has no honest naive twin.
+        const respond = (job: Parameters<typeof toJobView>[0], completed: boolean) => {
+          const result = toolOk({ job: toJobView(job), completed });
+          deps.services.ledger?.record({
+            kind: 'delegate',
+            sent: countTokens(JSON.stringify(result.content)),
+            meta: {
+              state: job.state,
+              completed,
+              ...(job.usage !== undefined && { subagent_tokens: (job.usage.inputTokens ?? 0) + (job.usage.outputTokens ?? 0) })
+            }
+          });
+          return result;
+        };
         try {
           const target = {
             ...(args.agentId !== undefined && { agentId: args.agentId }),
@@ -107,9 +124,7 @@ export const delegateTool: ToolRegistration = {
             }),
               timeoutMs: args.timeoutSec * 1000
             });
-            const completed = job.finishedAt !== undefined;
-            return toolOk(
-              { job: toJobView(job), completed });
+            return respond(job, job.finishedAt !== undefined);
           }
 
           const submitted = await deps.services.scheduler.submit({
@@ -129,20 +144,15 @@ export const delegateTool: ToolRegistration = {
           });
 
           if (!args.wait) {
-            return toolOk(
-              { job: toJobView(submitted), completed: false });
+            return respond(submitted, false);
           }
 
           const [job] = await deps.services.scheduler.wait([submitted.id], 'all', args.timeoutSec * 1000);
           if (job === undefined) {
-            return toolOk(
-              { job: toJobView(submitted), completed: false });
+            return respond(submitted, false);
           }
 
-          const completed = job.finishedAt !== undefined;
-
-          return toolOk(
-            { job: toJobView(job), completed });
+          return respond(job, job.finishedAt !== undefined);
         } catch (error) {
           return toolError(error);
         }

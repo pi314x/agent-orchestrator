@@ -3,6 +3,7 @@ import type { ClientProvider } from '../src/a2a/client.js';
 import type { Config, ToolProfile } from '../src/config.js';
 import { migrate } from '../src/db/migrate.js';
 import { openDatabase, type Db } from '../src/db/sqlite.js';
+import type { LedgerRecorder } from '../src/ledger.js';
 import type { Logger } from '../src/logger.js';
 import { MockRunner, type MockScriptFn } from '../src/runners/mock.js';
 import { createServices, type Services } from '../src/services.js';
@@ -68,6 +69,8 @@ export interface TestServicesOptions {
   notifyFetch?: typeof fetch;
   /** Lock webhook callbacks to a host allow-list. */
   webhookAllowedHosts?: readonly string[];
+  /** Record into this ledger. Without it the ledger is off, whatever CTX_LEDGER_FILE says on the machine running the tests. */
+  ledger?: LedgerRecorder;
 }
 
 export async function testServices(options: TestServicesOptions = {}): Promise<Services> {
@@ -81,6 +84,7 @@ export async function testServices(options: TestServicesOptions = {}): Promise<S
     config,
     db,
     logger: silentLogger(),
+    ledger: options.ledger ?? false,
     ...(options.a2aClientProvider !== undefined && { a2aClientProvider: options.a2aClientProvider }),
     ...(options.lease !== undefined && { lease: options.lease }),
     ...(options.retry !== undefined && { retry: options.retry }),
